@@ -1,0 +1,36 @@
+# Copy to config/app.conf (read automatically) or pass with: sockets_app -c FILE
+# Every line is optional. Menu choices override bind_addr/host/port.
+
+port = 8443
+
+# --- server ---
+bind_addr = 127.0.0.1
+cert_file = certs/server.crt
+key_file = certs/server.key
+users_file = config/users.db
+max_clients = 16
+# connections not yet logged in
+max_unauth = 4
+max_transfers = 16
+max_transfers_per_user = 4
+# seconds
+auth_timeout = 15
+heartbeat_timeout = 45
+# 0 disables; heartbeats do not count as activity
+idle_timeout = 600
+offer_timeout = 60
+stall_timeout = 60
+# control messages per second per client (file data is not counted)
+msg_rate = 10
+msg_burst = 20
+conn_per_10s = 20
+auth_fail_per_min = 5
+
+# --- client ---
+host = 127.0.0.1
+ca_file = certs/ca.crt
+receive_dir = received
+ping_interval = 10
+
+# --- both: bytes (default 4 GiB) ---
+max_file_size = 4294967296

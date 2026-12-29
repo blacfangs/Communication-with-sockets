@@ -1,0 +1,7 @@
+build*/
+certs/
+config/app.conf
+config/users.db
+received/
+__pycache__/
+*.zip
