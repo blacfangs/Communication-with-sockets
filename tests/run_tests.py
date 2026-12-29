@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration tests. Usage: tests/run_tests.py path/to/sockets_app"""
+"""Integration tests. Usage: tests/run_tests.py path/to/sockets_app_binary"""
 import filecmp, os, queue, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile
 import threading, time
 

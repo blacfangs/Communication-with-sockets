@@ -68,7 +68,7 @@ Do not forward this port on your router.
 On the Pi, extract and build the project, then copy **only** the CA certificate:
 
     mkdir -p certs
-    scp you@192.168.1.20:/path/to/sockets_app/certs/ca.crt certs/
+    scp you@192.168.1.20:/path/to/Sockets-app/certs/ca.crt certs/
 
 (`scp` needs an SSH server on the laptop; a USB stick also works.) Run the
 program, choose `2`, `2`, and enter the laptop's IP address.
