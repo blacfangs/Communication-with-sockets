@@ -1,149 +1,178 @@
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/readme/hero-narrow.svg">
+  <img src="assets/readme/hero-wide.svg" width="100%" alt="Sockets App: TLS messaging and file transfer in C. The SKP/1 header is 24 bytes: magic, version, type, length and session id.">
+</picture>
+
 # Sockets App
 
-Multi-client text messaging and file transfer over TLS, in C. One program acts
-as server or client, chosen from a menu.
+<img src="https://img.shields.io/badge/C-11-14365C?style=flat-square&logo=c&logoColor=white" alt="C: 11"> <img src="https://img.shields.io/badge/TLS-1.2%20or%20later-1F5A8A?style=flat-square&logo=openssl&logoColor=white" alt="TLS: 1.2 or later"> <img src="https://img.shields.io/badge/platform-Linux-3A4A5C?style=flat-square&logo=linux&logoColor=white" alt="platform: Linux"> <img src="https://img.shields.io/badge/build-CMake-C4472D?style=flat-square&logo=cmake&logoColor=white" alt="build: CMake">
 
-## 1. Install (Ubuntu, Debian, Raspberry Pi OS)
+Multi-client text messaging and file transfer over TLS. One program acts as server or client, chosen from a menu. Underneath is **SKP/1**, a small binary protocol with its own [written specification](docs/PROTOCOL.md).
 
-    sudo apt update
-    sudo apt install build-essential cmake libssl-dev openssl
-    sudo apt install python3        # only for the tests
+| § | Contents | § | Contents |
+|--:|:--|--:|:--|
+| 1 | [Design](#1-design) | 5 | [Two machines on a LAN](#5-two-machines-on-a-lan) |
+| 2 | [The protocol](#2-the-protocol) | 6 | [Using the client](#6-using-the-client) |
+| 3 | [Install and build](#3-install-and-build) | 7 | [Configuration and tests](#7-configuration-and-tests) |
+| 4 | [Server setup](#4-server-setup) | 8 | [Security and limitations](#8-security-and-limitations) |
 
-## 2. Build (on each machine)
+## 1. Design
 
-    mkdir -p build
-    cd build
-    cmake ..
-    cmake --build . -j$(nproc)
-    cd ..
+```mermaid
+flowchart LR
+    A["Client A"] <-->|TLS| S["Server<br/>poll() loop"]
+    B["Client B"] <-->|TLS| S
+    S --- U[("config/users.db<br/>scrypt hashes")]
+```
 
-The program is `build/bin/sockets_app`. **Run it from the project root**, because
-the default paths (`certs/`, `config/`, `received/`) are relative.
+- Both sides are single-threaded with non-blocking sockets, so there are no locks.
+- The server relays file chunks **without storing them**.
+- It stops reading from a sender when the recipient falls behind (backpressure).
+- Received data goes to a temporary file, renamed only after size and SHA-256 match.
 
-Debug build: `cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug`
-(add `-DENABLE_SANITIZERS=ON` for AddressSanitizer and UBSan).
+## 2. The protocol
 
-## 3. Set up the server machine (once)
+All integers are big-endian. A TCP read may hold part of a frame or several, so receivers buffer until `24 + n` bytes are present. A wrong magic, version or length is fatal, because the stream cannot be resynchronised.
 
-Create a private certificate authority and server certificate. Pass every
-address or name clients will use besides `localhost` and `127.0.0.1`:
+```mermaid
+sequenceDiagram
+    participant A as Sender
+    participant S as Server
+    participant B as Recipient
+    A->>S: FILE_OFFER
+    S->>B: FILE_OFFER
+    S-->>A: FILE_PENDING
+    B->>S: FILE_ACCEPT
+    S->>A: FILE_ACCEPT
+    A->>S: FILE_DATA (repeated)
+    S->>B: FILE_DATA (relayed)
+    A->>S: FILE_COMPLETE (SHA-256)
+    S->>B: FILE_COMPLETE
+    B->>B: verify size and hash
+    B->>S: FILE_RESULT
+    S->>A: FILE_RESULT
+```
 
-    hostname -I                              # find the LAN address
-    scripts/gen_certs.sh 192.168.1.20        # use your address
+All message types, payload layouts and error rules are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-If the address changes, run the script again and restart the server. The CA is
-kept, so clients do not need a new copy.
+## 3. Install and build
 
-Create the accounts: run `build/bin/sockets_app`, choose **3. Add a user**, and
-repeat for each person. Passwords are stored as salted scrypt hashes in
-`config/users.db`. To remove a user, delete their line (restart the server to
-disconnect an active session).
+Ubuntu, Debian or Raspberry Pi OS, on each machine:
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake libssl-dev openssl
+sudo apt install python3        # only for the tests
+
+git clone https://github.com/blacfangs/Communication-with-sockets.git
+cd Communication-with-sockets
+mkdir -p build
+cd build
+cmake ..
+cmake --build . -j$(nproc)
+cd ..
+```
+
+The program is `build/bin/sockets_app`. **Run it from the project root**, because the default paths (`certs/`, `config/`, `received/`) are relative.
+
+Debug build: `cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug` (add `-DENABLE_SANITIZERS=ON` for AddressSanitizer and UBSan).
+
+## 4. Server setup
+
+Create a private certificate authority and server certificate, once. Pass every address or name clients will use besides `localhost` and `127.0.0.1`:
+
+```sh
+hostname -I                              # find the LAN address
+scripts/gen_certs.sh 192.168.1.20        # use your address
+```
+
+If the address changes, run the script again and restart the server. The CA is kept, so clients do not need a new copy.
+
+Create accounts: run `build/bin/sockets_app`, choose **3. Add a user**, and repeat for each person. Passwords are stored as salted scrypt hashes in `config/users.db`. To remove a user, delete their line and restart the server to disconnect an active session.
 
 | File | Where it belongs |
-|---|---|
-| `certs/ca.crt` | server and every client (public) |
-| `certs/server.crt`, `certs/server.key` | server only (`.key` is secret) |
-| `certs/ca.key` | secret; only needed to issue certificates |
+|:--|:--|
+| `certs/ca.crt` | Server and every client (public) |
+| `certs/server.crt`, `certs/server.key` | Server only (`.key` is secret) |
+| `certs/ca.key` | Secret; only needed to issue certificates |
 
-## 4. Run on one machine
+**Try it on one machine:** terminal 1 chooses `1` (server), `1` (localhost), then Enter for the port. Terminals 2 and 3 choose `2` (client), `1` (localhost), Enter to accept the defaults, then log in as two different users. Give each a different receive directory.
 
-Terminal 1: `1` (server), `1` (localhost), Enter for the port.
-Terminals 2 and 3: `2` (client), `1` (localhost), Enter to accept the defaults,
-then log in as two different users. To keep their downloads apart, type a
-different receive directory in each.
+## 5. Two machines on a LAN
 
-## 5. LAN: laptop server, Raspberry Pi client
+Example: laptop server, Raspberry Pi client. On the laptop, run `scripts/gen_certs.sh <laptop IP>`, start the program, choose `1` then `2` (LAN, binds to all IPv4 interfaces). Open the port to your subnet only:
 
-On the laptop, run `scripts/gen_certs.sh <laptop IP>`, start the program, choose
-`1` then `2` (LAN, binds to all IPv4 interfaces).
+```sh
+sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp
+# firewalld instead:
+sudo firewall-cmd --add-port=8443/tcp
+```
 
-Open the port, limited to your subnet (adjust to match your network):
+> [!CAUTION]
+> Do not forward this port on your router.
 
-    sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp
-    # firewalld instead:
-    sudo firewall-cmd --add-port=8443/tcp
+On the Pi, build the project, then copy **only** the CA certificate:
 
-Do not forward this port on your router.
+```sh
+mkdir -p certs
+scp you@192.168.1.20:/path/to/Communication-with-sockets/certs/ca.crt certs/
+```
 
-On the Pi, extract and build the project, then copy **only** the CA certificate:
+`scp` needs an SSH server on the laptop; a USB stick also works. Run the program, choose `2`, `2`, and enter the laptop's IP address.
 
-    mkdir -p certs
-    scp you@192.168.1.20:/path/to/Sockets-app/certs/ca.crt certs/
-
-(`scp` needs an SSH server on the laptop; a USB stick also works.) Run the
-program, choose `2`, `2`, and enter the laptop's IP address.
-
-### Troubleshooting
+<details>
+<summary><b>Troubleshooting</b></summary>
 
 | Symptom | Likely cause |
-|---|---|
-| `Connection timed out` | firewall, wrong IP, or guest Wi-Fi client isolation |
-| `Connection refused` | server not running, wrong port, or not in LAN mode |
-| `certificate rejected: IP address mismatch` | rerun `gen_certs.sh` with that IP, restart server |
+|:--|:--|
+| `Connection timed out` | Firewall, wrong IP, or guest Wi-Fi client isolation |
+| `Connection refused` | Server not running, wrong port, or not in LAN mode |
+| `certificate rejected: IP address mismatch` | Rerun `gen_certs.sh` with that IP, restart the server |
 | `certificate is not yet valid` | Pi clock is wrong: `timedatectl` |
-| `unable to get local issuer certificate` | wrong or stale `ca.crt` on the client |
-| `TLS handshake failed` | connection or login-failure limit hit; wait a minute |
+| `unable to get local issuer certificate` | Wrong or stale `ca.crt` on the client |
+| `TLS handshake failed` | Connection or login-failure limit hit; wait a minute |
+
+</details>
 
 ## 6. Using the client
 
-The menu offers messaging, file sending, transfer status, the list of online
-users and disconnect. Leave the recipient blank to message everyone. Files go to
-one named user, who must accept.
+The menu offers messaging, file sending, transfer status, the online user list and disconnect. Leave the recipient blank to message everyone. Files go to one named user, who must accept.
 
-- An offer that arrives while you are typing is shown when you return to the menu.
-  Offers expire after 60 seconds.
-- If the file already exists you choose between overwriting and keeping both.
-- Data is written to a temporary file and only takes its real name after the size
-  and SHA-256 checksum match. Partial files are deleted.
-- File names that are hidden (leading `.`) or contain `/ \ : * ? " < > |` or
-  control characters are refused. Folders cannot be sent.
+- An offer that arrives while you are typing is shown when you return to the menu. Offers expire after 60 seconds.
+- If the file already exists, you choose between overwriting and keeping both.
+- Partial files are deleted.
+- File names that are hidden (leading `.`) or contain `/ \ : * ? " < > |` or control characters are refused. Folders cannot be sent.
 
-## 7. Configuration
+## 7. Configuration and tests
 
-    cp config/app.conf.example config/app.conf
+```sh
+cp config/app.conf.example config/app.conf
+```
 
-Every setting is documented there (limits, timeouts, paths). Use another file
-with `sockets_app -c FILE`.
+Every setting (limits, timeouts, paths) is documented there. Use another file with `sockets_app -c FILE`.
 
-## 8. Tests
+```sh
+python3 tests/run_tests.py build/bin/sockets_app
+```
 
-    python3 tests/run_tests.py build/bin/sockets_app
+The tests start real servers and clients on random ports with throwaway certificates. They cover messaging, multiple clients, file transfer and rejection, disconnects, timeouts, limits, authentication, certificate checks, malformed input, LAN-mode binding and shutdown. They do not replace a test between two physical machines.
 
-This starts real servers and clients on random ports with throwaway certificates.
-It covers messaging, multiple clients, file transfer and rejection, disconnects,
-timeouts, limits, authentication, certificate checks, malformed input, LAN-mode
-binding and shutdown. It does not replace a test between two physical machines.
+```text
+main.c            menus and configuration
+include/          protocol and configuration headers
+common/           packet format, TLS connection, config, utilities
+server/           poll() loop, sessions, file relay, users, rate limits
+client/           interactive session, file sending and receiving
+docs/PROTOCOL.md  wire format
+```
 
-## 9. Architecture
+## 8. Security and limitations
 
-    main.c            menus and configuration
-    include/          protocol and configuration headers
-    common/           packet format, TLS connection, config, utilities
-    server/           poll() loop, sessions, file relay, users, rate limits
-    client/           interactive session, file sending and receiving
-    docs/PROTOCOL.md  wire format
-
-Both sides are single-threaded with non-blocking sockets, so there are no locks.
-The server relays file chunks without storing them, and stops reading from a
-sender when its recipient falls behind.
-
-## 10. Security and limitations
-
-- TLS 1.2 or later; clients always verify the certificate chain and host/IP.
-- Users are trusted with each other's names: anyone logged in can list users,
-  message them and offer files. The server can read everything it relays (there
-  is no end-to-end encryption).
-- Connection, login, message-rate and transfer limits reduce abuse. They **do not
-  make the server DDoS-proof**: floods that exhaust bandwidth or the kernel's
-  connection queue happen before this program can act. A hostile LAN host can
-  also occupy the slots for not-yet-logged-in clients.
-- Password checks run in the event loop and pause other clients briefly (likely
-  longer on a Pi than on a laptop).
+- TLS 1.2 or later; clients always verify the certificate chain and host or IP.
+- Logged-in users can list users, message them and offer files.
+- **There is no end-to-end encryption.** The server can read everything it relays.
+- Connection, login, message-rate and transfer limits reduce abuse. They do **not** make the server DDoS-proof, and a hostile LAN host can occupy the slots for clients that have not logged in.
+- Password checks run in the event loop and briefly pause other clients (likely longer on a Pi).
 - Transfers cannot resume; a disconnect cancels them. No offline messages.
 - IPv4 only. No certificate revocation.
-
-## 11. Portability
-
-Linux only. `common/platform.h` contains a starting Winsock mapping, but
-`net_init`, keyboard polling and file handling are POSIX, and CMake stops on
-Windows. A port needs those parts written and tested.
+- **Linux only.** `common/platform.h` has a starting Winsock mapping, but `net_init`, keyboard polling and file handling are POSIX, and CMake stops on Windows.
